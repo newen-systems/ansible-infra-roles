@@ -833,7 +833,7 @@ Since Ansible 2.4, inventory plugins²¹ are the preferred mechanism for cloud,
 container, and federated sources:
 
 - `amazon.aws.aws_ec2` — EC2 hosts auto-discovered
-- `community.vmware.vmware_vm_inventory` — vSphere VMs
+- the `community.vmware` VM inventory plugin: hypervisor VMs
 - `kubernetes.core.k8s` — K8s pods
 - `ansible.builtin.constructed` — synthesize groups/vars from existing host
   attributes

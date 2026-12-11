@@ -28,9 +28,9 @@ vsphere_vm_gateway: "{{ fabric_underlays[network_segment].gateway }}"
 vsphere_vm_dns: "{{ fabric_underlays[network_segment].dns }}"
 
 # ── 3. VM naming (inherited by every group unless overridden) ───────────────
-# Prefix = ${env}${distro_letter}  →  mgta | deva | proda
+# Prefix = the env name (mgt | dev | prod)
 # Prefer short inventory keys (vault-01); put env only in the prefix.
-vsphere_vm_name_prefix: "proda"
+vsphere_vm_name_prefix: "prod"
 vsphere_vm_name: "{{ vsphere_vm_name_prefix }}-{{ canonical_hostname }}"
 vsphere_vm_hostname: "{{ vsphere_vm_name }}"
 

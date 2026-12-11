@@ -9,15 +9,15 @@ vars layout, and a few host groups.
 ```bash
 cp -a inventories/example inventories/mgt
 # edit inventories/mgt/group_vars/all/main.yml:
-#   env, vault_kv_env, network_segment, vsphere_vm_name_prefix
+#   env, vault_kv_env, network_segment, VM name prefix
 # edit inventories/mgt/hosts.yml IPs + groups
 ```
 
-| After copy | `env` | Underlay | `vsphere_vm_name_prefix` |
+| After copy | `env` | Underlay | VM name prefix |
 |---|---|---|---|
-| `mgt` | mgt | `fabric_underlays.mgt` | `mgta` |
-| `dev` | dev | `fabric_underlays.dev` | `deva` |
-| `prod` | prod | `fabric_underlays.prod` | `proda` |
+| `mgt` | mgt | `fabric_underlays.mgt` | `mgt` |
+| `dev` | dev | `fabric_underlays.dev` | `dev` |
+| `prod` | prod | `fabric_underlays.prod` | `prod` |
 
 Estate constants stay in `playbooks/group_vars/all/` (domain, networks,
 canonical formulas) — one place for every inventory.
@@ -56,26 +56,21 @@ inventories/<name>/                 # one folder per environment
 ## Host & VM naming (recommended)
 
 Prefer **short service keys** in inventory. Put environment only in the
-vCenter prefix and in the DNS subdomain.
+hypervisor VM name prefix and in the DNS subdomain.
 
 | Layer | Source | Example |
 |---|---|---|
 | Inventory key | `hosts.yml` | `vault-01` |
 | OS short hostname | `canonical_hostname` | `vault-01` |
-| vCenter object | `vsphere_vm_name` | `vault-01` |
-| Guest customization name | `vsphere_vm_hostname` | `vault-01` |
+| Hypervisor VM name | VM role `_name` variable | `vault-01` |
+| Guest customization name | VM role `_hostname` variable | `vault-01` |
 | DNS FQDN | `canonical_fqdn` | `vault-01.prod.example.com` |
 
-Set once in `group_vars/all/main.yml`:
-
-```yaml
-vsphere_vm_name_prefix: "proda"
-vsphere_vm_name: "{{ vsphere_vm_name_prefix }}-{{ canonical_hostname }}"
-vsphere_vm_hostname: "{{ vsphere_vm_name }}"
-```
+Set once in `group_vars/all/main.yml`: the example sets the VM role's name prefix, then
+builds the VM name as `<prefix>-{{ canonical_hostname }}` and reuses it as the guest hostname.
 
 `canonical_env_tokens` in playbook group_vars still strips accidental
-prefixes (``, `mgt-`, …) if a host key includes them.
+prefixes (`prod-`, `mgt-`, …) if a host key includes them.
 
 ## Other folders in this directory
 

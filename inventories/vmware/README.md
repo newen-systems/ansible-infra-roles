@@ -113,3 +113,57 @@ enable_plugins = community.vmware.vmware_vm_inventory, yaml, ini
 - [community.vmware.vmware_vm_inventory docs](https://docs.ansible.com/ansible/latest/collections/community/vmware/vmware_vm_inventory_inventory.html)
 - [vSphere Tag API](https://developer.vmware.com/apis/vsphere-automation/latest/cis/tagging/)
 - [HashiCorp Vault KV v2](https://developer.hashicorp.com/vault/docs/secrets/kv/kv-v2)
+
+## Interactive credentials (`unlock-vmware`)
+
+### Function setup
+
+Add the shell function to your shell profile. Host and username have defaults — only the password is prompted.
+
+**Zsh** (`~/.zshrc`):
+
+```zsh
+unlock-vmware() {
+  export VMWARE_HOST="${VMWARE_HOST:-vcsa01.yourdomain.local}"
+  export VMWARE_USER="${VMWARE_USER:-ansible@vsphere.local}"
+  read -rs 'pw?vCenter Password: '
+  echo
+  export VMWARE_PASSWORD="$pw"
+  echo "VMWARE_HOST=$VMWARE_HOST  VMWARE_USER=$VMWARE_USER  VMWARE_PASSWORD=set"
+}
+```
+
+**Bash** (`~/.bashrc`):
+
+```bash
+unlock-vmware() {
+  export VMWARE_HOST="${VMWARE_HOST:-vcsa01.yourdomain.local}"
+  export VMWARE_USER="${VMWARE_USER:-ansible@vsphere.local}"
+  read -rsp 'vCenter Password: ' pw
+  echo
+  export VMWARE_PASSWORD="$pw"
+  echo "VMWARE_HOST=$VMWARE_HOST  VMWARE_USER=$VMWARE_USER  VMWARE_PASSWORD=set"
+}
+```
+
+### Function usage
+
+```bash
+# Set vCenter credentials once per session
+unlock-vmware
+
+# Use VMware dynamic inventory
+ansible-inventory -i plugins/inventory/vmware_vms.yml --list
+ansible-playbook -i plugins/inventory/vmware_vms.yml playbooks/my-playbook.yml
+
+# Override host or user for a different vCenter
+VMWARE_HOST=vcsa02.yourdomain.local unlock-vmware
+```
+
+### How the function works
+
+- `VMWARE_HOST` and `VMWARE_USER` use defaults if not already set (override by exporting before calling)
+- Only the password is prompted interactively
+- The `vmware.vmware.vms` inventory plugin reads all three env vars automatically
+
+Run `unlock-ansible` (see `docs/vault-env-unlock.md`) and `unlock-vmware` together to unlock Ansible Vault and the inventory in one session.

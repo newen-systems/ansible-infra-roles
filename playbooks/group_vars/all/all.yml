@@ -79,12 +79,6 @@ canonical_env_tokens:
   - infra
   - mgmt
   - management
-  - mgta
-  - proda
-  - deva
-  - swarma
-  - infraa
-  - dmza
 
 _canonical_hostname_sanitized: >-
   {{ inventory_hostname | lower
