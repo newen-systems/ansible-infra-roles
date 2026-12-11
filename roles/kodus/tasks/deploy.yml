@@ -1,0 +1,10 @@
+---
+# kodus/tasks/deploy.yml: tagged [deploy]
+
+- name: Deploy kodus Compose stack
+  become: true  # root: docker.sock
+  community.docker.docker_compose_v2:
+    project_src: "{{ kodus_base_dir }}"
+    project_name: kodus
+    state: present
+    pull: always

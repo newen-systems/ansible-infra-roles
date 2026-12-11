@@ -1,0 +1,71 @@
+---
+- name: Validate runner assignment declaration
+  ansible.builtin.assert:
+    that:
+      - gitlab_project_runner_assignment.value is sequence
+      - gitlab_project_runner_assignment.value is not string
+      - gitlab_project_runner_assignment.value | select('integer') | list == gitlab_project_runner_assignment.value
+      - gitlab_project_runner_assignment.value | unique | length == gitlab_project_runner_assignment.value | length
+      - gitlab_project_runner_assignment.value | select('le', 0) | list | length == 0
+    fail_msg: Runner assignments require distinct positive integer IDs.
+
+- name: Read runner assignment project
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ gitlab_project_runner_assignment.key | replace('/', '%2F') }}"
+    headers: {PRIVATE-TOKEN: "{{ gitlab_project_token }}"}
+  register: _gitlab_project_runner_project
+  delegate_to: localhost
+  become: false
+  no_log: true
+  check_mode: false  # GET only
+
+- name: Read current project runners
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ _gitlab_project_runner_project.json.id }}/runners?per_page=100"
+    headers: {PRIVATE-TOKEN: "{{ gitlab_project_token }}"}
+  register: _gitlab_project_runners_before
+  delegate_to: localhost
+  become: false
+  no_log: true
+  check_mode: false  # GET only
+
+- name: Require a complete runner response before comparing assignments
+  ansible.builtin.assert:
+    that: (_gitlab_project_runners_before.x_next_page | default('') | string | length) == 0
+    fail_msg: More than 100 project runners requires pagination before assignment reconciliation.
+
+- name: Add missing runner assignments
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ _gitlab_project_runner_project.json.id }}/runners"
+    method: POST
+    headers: {PRIVATE-TOKEN: "{{ gitlab_project_token }}"}
+    body_format: json
+    body: {runner_id: "{{ item }}"}
+    status_code: 201
+  loop: "{{ gitlab_project_runner_assignment.value | difference(_gitlab_project_runners_before.json | map(attribute='id') | list) }}"
+  when: not ansible_check_mode
+  changed_when: true
+  delegate_to: localhost
+  become: false
+  no_log: true
+
+- name: Read project runners after assignment
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ _gitlab_project_runner_project.json.id }}/runners?per_page=100"
+    headers: {PRIVATE-TOKEN: "{{ gitlab_project_token }}"}
+  register: _gitlab_project_runners_after
+  delegate_to: localhost
+  become: false
+  no_log: true
+  check_mode: false  # GET only
+
+- name: Verify declared assignments and preserve previously assigned runners
+  ansible.builtin.assert:
+    that:
+      - (_gitlab_project_runners_after.x_next_page | default('') | string | length) == 0
+      - gitlab_project_runner_assignment.value | difference(_gitlab_project_runners_after.json | map(attribute='id') | list) | length == 0
+      - >-
+        (_gitlab_project_runners_before.json | map(attribute='id') | list)
+        | difference(_gitlab_project_runners_after.json | map(attribute='id') | list) | length == 0
+    quiet: true
+  when: not ansible_check_mode

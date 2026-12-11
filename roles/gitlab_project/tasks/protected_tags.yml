@@ -1,0 +1,78 @@
+---
+- name: Validate protected tag declarations
+  ansible.builtin.assert:
+    that:
+      - gitlab_project_api_url | length > 0
+      - gitlab_project_token | length > 0
+      - gitlab_project_tag_protection.value is sequence
+      - gitlab_project_tag_protection.value is not string
+      - gitlab_project_tag_protection.value | select('string') | list == gitlab_project_tag_protection.value
+      - gitlab_project_tag_protection.value | reject('equalto', '') | list == gitlab_project_tag_protection.value
+      - gitlab_project_tag_protection.value | unique | length == gitlab_project_tag_protection.value | length
+    fail_msg: Protected tags require API credentials and distinct non-empty string patterns.
+  no_log: true
+
+- name: Read current protected tags
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_project_api_url }}/projects/{{ gitlab_project_tag_protection.key | replace('/', '%2F') }}/protected_tags?per_page=100
+    headers: {PRIVATE-TOKEN: "{{ gitlab_project_token }}"}
+  register: _gitlab_project_protected_tags_before
+  delegate_to: localhost
+  become: false  # controller API request
+  no_log: true
+  check_mode: false  # GET only
+
+- name: Require complete protected tag results before comparison
+  ansible.builtin.assert:
+    that: (_gitlab_project_protected_tags_before.x_next_page | default('') | string | length) == 0
+    fail_msg: More than100 protected tags requires pagination before reconciliation.
+
+- name: Add missing Maintainer-only protected tag patterns
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_project_api_url }}/projects/{{ gitlab_project_tag_protection.key | replace('/', '%2F') }}/protected_tags
+    method: POST
+    headers: {PRIVATE-TOKEN: "{{ gitlab_project_token }}"}
+    body_format: json
+    body: {name: "{{ item }}", create_access_level: 40}
+    status_code: [201]
+  loop: "{{ gitlab_project_tag_protection.value | difference(_gitlab_project_protected_tags_before.json | map(attribute='name') | list) }}"
+  when: not ansible_check_mode
+  changed_when: true
+  delegate_to: localhost
+  become: false  # controller API request
+  no_log: true
+
+- name: Read protected tags after provisioning
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_project_api_url }}/projects/{{ gitlab_project_tag_protection.key | replace('/', '%2F') }}/protected_tags?per_page=100
+    headers: {PRIVATE-TOKEN: "{{ gitlab_project_token }}"}
+  register: _gitlab_project_protected_tags_after
+  delegate_to: localhost
+  become: false  # controller API request
+  no_log: true
+  check_mode: false  # GET only
+
+- name: Verify Maintainer-only rules without removing pre-existing patterns
+  ansible.builtin.assert:
+    that:
+      - (_gitlab_project_protected_tags_after.x_next_page | default('') | string | length) == 0
+      - >-
+        (_gitlab_project_protected_tags_before.json | map(attribute='name') | list)
+        | difference(_gitlab_project_protected_tags_after.json | map(attribute='name') | list) | length == 0
+      - _rule | length == 1
+      - _rule[0].create_access_levels | length == 1
+      - _rule[0].create_access_levels[0].access_level == 40
+      - not (_rule[0].create_access_levels[0].user_id | default(false))
+      - not (_rule[0].create_access_levels[0].group_id | default(false))
+      - not (_rule[0].create_access_levels[0].deploy_key_id | default(false))
+    fail_msg: >-
+      A declared protected tag is missing or not Maintainer-only. Existing
+      protection is never deleted or rewritten; review the conflicting rule.
+    quiet: true
+  loop: "{{ gitlab_project_tag_protection.value }}"
+  vars:
+    _rule: "{{ _gitlab_project_protected_tags_after.json | selectattr('name', 'equalto', item) | list }}"
+  when: not ansible_check_mode

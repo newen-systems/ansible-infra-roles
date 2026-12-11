@@ -1,0 +1,62 @@
+---
+- name: Resolve Nexus credentials for verification
+  ansible.builtin.include_tasks:
+    file: resolve_admin_password.yml
+    apply:
+      tags: [config, nexus_repos, verify, nexus_verify]
+
+- name: Read provisioned Nexus repository resources
+  become: false  # REST API needs no host privilege
+  ansible.builtin.uri:
+    url: "http://localhost:{{ nexus_port }}/service/rest/v1/repositories"
+    user: admin
+    password: "{{ _nexus_admin_password }}"
+    force_basic_auth: true
+    status_code: [200]
+  register: _nexus_verified_repositories
+  no_log: true
+
+- name: Assert every declared repository exists with its resource type
+  ansible.builtin.assert:
+    that:
+      - >-
+        _nexus_verified_repositories.json
+        | selectattr('name', 'equalto', item.name)
+        | selectattr('format', 'equalto', item.format)
+        | selectattr('type', 'equalto', item.type)
+        | list | length == 1
+    quiet: true
+  loop: "{{ nexus_repositories }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Fetch signed release metadata through every apt proxy
+  become: false  # local repository HTTP probe
+  ansible.builtin.uri:
+    url: >-
+      http://localhost:{{ nexus_port }}/repository/{{ item.name }}/dists/{{ item.apt.distribution }}/InRelease
+    user: admin
+    password: "{{ _nexus_admin_password }}"
+    force_basic_auth: true
+    status_code: [200]
+    return_content: true
+    timeout: 60
+  register: _nexus_apt_release
+  until: _nexus_apt_release.status == 200
+  retries: 3
+  delay: 5
+  loop: "{{ nexus_repositories | selectattr('format', 'equalto', 'apt') | selectattr('type', 'equalto', 'proxy') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+
+- name: Assert apt responses contain clear-signed release documents
+  ansible.builtin.assert:
+    that:
+      - item.content.startswith('-----BEGIN PGP SIGNED MESSAGE-----')
+      - "'-----BEGIN PGP SIGNATURE-----' in item.content"
+    quiet: true
+  loop: "{{ _nexus_apt_release.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  no_log: true

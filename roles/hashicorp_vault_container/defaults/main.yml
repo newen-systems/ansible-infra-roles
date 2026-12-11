@@ -412,3 +412,8 @@ hashicorp_vault_backup_nfs_opts: "rw,hard,nfsvers=4.1,_netdev,nofail"
 # Which snapshot to roll back to: "latest" (or empty) = newest in the backup
 # dir on the leader; otherwise an absolute path to a .snap on the leader.
 hashicorp_vault_restore_snapshot: "latest"
+
+# Create-only username/opaque-secret records in the canonical KV mount.
+# Entries: {path: service/instance/context, username, owner, purpose}.
+hashicorp_vault_kv_credentials: []
+hashicorp_vault_kv_credentials_url: ""

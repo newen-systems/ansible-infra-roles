@@ -67,3 +67,9 @@ def render(expr: Any, variables: dict[str, Any]) -> Any:
     if isinstance(expr, list):
         return [render(value, variables) for value in expr]
     return expr
+
+
+def render_file(path: Any, variables: dict[str, Any]) -> str:
+    """Render a template file as the template lookup does, so `include` resolves."""
+    return render("{{ lookup('template', _template_path, convert_data=False) }}",
+                  {**variables, "_template_path": str(path)})

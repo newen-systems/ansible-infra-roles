@@ -1,0 +1,8 @@
+---
+- name: Configure declared GitLab project resources
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - role: gitlab_project
+      tags: [gitlab_project]

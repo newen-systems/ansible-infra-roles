@@ -1,0 +1,52 @@
+---
+# kodus/tasks/configure.yml: tagged [configure]
+
+- name: Assert Kodus public URLs and LLM endpoint are set
+  ansible.builtin.assert:
+    that:
+      - kodus_web_public_url | length > 0
+      - kodus_api_public_url | length > 0
+      - kodus_hooks_public_url | length > 0
+      - kodus_api_public_hostname | length > 0
+      - kodus_git_webhook_url | length > 0
+      - kodus_llm_base_url | length > 0
+      - kodus_llm_model | length > 0
+      - kodus_bind_address | length > 0
+      - kodus_runtime is defined
+    fail_msg: >-
+      Inventory must set kodus_web_public_url, kodus_api_public_url,
+      kodus_hooks_public_url, kodus_api_public_hostname,
+      kodus_git_webhook_url, kodus_llm_base_url, kodus_llm_model,
+      and kodus_bind_address. Run without --tags or include secrets
+      so resolve_secrets.yml populates kodus_runtime.
+
+- name: Assert Kodus API URL is not the vendor cloud
+  ansible.builtin.assert:
+    that:
+      - "'kodus.io' not in (kodus_api_public_url | lower)"
+      - "'kodus.io' not in (kodus_web_public_url | lower)"
+      - "'kodus.io' not in (kodus_hooks_public_url | lower)"
+    fail_msg: >-
+      Kodus public URLs must not point at kodus.io. This instance is
+      self-hosted; the CLI login helper refuses the vendor cloud.
+
+- name: Render kodus Compose file
+  become: true  # root: owns /opt/kodus
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ kodus_compose_file }}"
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Recreate kodus stack
+
+- name: Render kodus environment file
+  become: true  # root: owns /opt/kodus
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ kodus_env_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Recreate kodus stack

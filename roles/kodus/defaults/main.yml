@@ -1,0 +1,132 @@
+---
+# kodus: Kodus Community (Compose). Behavioural defaults only.
+# Public URLs, bind address, and the OpenAI-compatible LLM endpoint
+# belong in inventory.
+
+kodus_enabled: true
+
+# Image pin: latest Self-Hosted Release (not the unsuffixed git tag).
+kodus_image_registry: "ghcr.io/kodustech"
+kodus_image_tag: "2.2.4"
+kodus_web_image: "{{ kodus_image_registry }}/kodus-ai-web:{{ kodus_image_tag }}"
+kodus_api_image: "{{ kodus_image_registry }}/kodus-ai-api:{{ kodus_image_tag }}"
+kodus_worker_image: "{{ kodus_image_registry }}/kodus-ai-worker:{{ kodus_image_tag }}"
+kodus_webhook_image: "{{ kodus_image_registry }}/kodus-ai-webhook:{{ kodus_image_tag }}"
+kodus_mcp_manager_image: "{{ kodus_image_registry }}/kodus-mcp-manager:{{ kodus_image_tag }}"
+kodus_rabbitmq_image: "{{ kodus_image_registry }}/kodus-rabbitmq:4.2.2-kodus"
+kodus_postgres_image: "docker.io/pgvector/pgvector:pg16"
+kodus_mongodb_image: "docker.io/mongo:8"
+
+kodus_base_dir: /opt/kodus
+kodus_compose_file: "{{ kodus_base_dir }}/docker-compose.yml"
+kodus_env_file: "{{ kodus_base_dir }}/.env"
+
+# Bind published listeners to one address. Loopback when TLS is on this host.
+kodus_bind_address: "{{ ansible_host }}"
+kodus_extra_hosts: []
+# Names pinned to 127.0.0.1 in every Kodus container, so a call to them fails
+# locally at once. Kodus 2.2.4 sends the API_OPEN_AI_API_KEY value to
+# https://api.openai.com/v1 for text embeddings (dedup tier, suggestion index)
+# whatever API_OPENAI_FORCE_BASE_URL says. That value is the inference
+# endpoint's key, so it would leave the estate. A failed embedding falls back
+# to lexical dedup. Empty = no names pinned.
+kodus_blocked_hosts:
+  - api.openai.com
+kodus_web_port: 3000
+kodus_api_port: 3001
+kodus_webhooks_port: 3332
+
+# Public URLs clients actually dial (TLS at the reverse proxy). Required.
+kodus_web_public_url: ""
+kodus_api_public_url: ""
+kodus_hooks_public_url: ""
+kodus_api_public_hostname: ""
+
+# Git provider webhook the instance advertises. Path is product-fixed.
+kodus_git_webhook_url: ""
+
+# NextAuth server-side client. Vendor default: hostname localhost (rewritten
+# to GLOBAL_API_CONTAINER_NAME) and the API container port. Internal calls
+# are http://host:port. Do not set this to the public HTTPS name on 443:
+# that hairpins HTTP onto nginx TLS and the UI reports a fake
+# "No user found with this email and password".
+kodus_web_api_hostname: localhost
+kodus_web_api_port: "{{ kodus_api_port }}"
+
+# OpenAI-compatible inference. Inventory must set both; role has no provider.
+kodus_llm_base_url: ""
+kodus_llm_model: ""
+kodus_llm_api_key: ""
+# Extra model ids the product hardcodes for its own stages (severity
+# classification, suggestion formatting) and does not take from
+# kodus_llm_model. The endpoint must serve them under exactly these ids or
+# those stages fail open: every finding lands as "medium" and the gate can
+# never block. Verified in verify.yml, not templated anywhere.
+kodus_llm_aux_models: []
+# PEM bundle on the host that the api, worker and webhooks containers trust in
+# addition to Node's built-in CAs (NODE_EXTRA_CA_CERTS), for an inference endpoint
+# behind a private CA. Empty = built-in CAs only.
+kodus_extra_ca_file: ""
+
+# Team-global code-review settings, in Kodus's configValue shape (keys as in
+# the running version's default-kodus-config.yml). Empty = leave the product
+# defaults alone. Lists replace the stored list wholesale.
+kodus_code_review_config: {}
+# Repositories ("group/project", the git integration's full_name) Kodus
+# reviews. Selection is append-only. Empty = leave the selection alone.
+kodus_repositories: []
+# Settings Kodus gates behind Teams/Enterprise (docs: pricing.mdx, general.mdx).
+# review_settings refuses any of them in kodus_code_review_config.
+kodus_paid_plan_settings:
+  - linkedRepositories
+
+kodus_worker_role: code-review
+kodus_telemetry_disabled: true
+kodus_database_disable_ssl: true
+kodus_run_migrations: true
+kodus_run_seeds: true
+kodus_mcp_server_enabled: false
+kodus_sandbox_provider: local
+kodus_log_level: info
+
+# Nest @Cron() reads these with no fallback on 2.1.33. Empty = crash loop.
+kodus_cron_sync_code_review_reactions: "0 0 * * *"
+kodus_cron_kody_learning: "0 0 * * 6"
+kodus_cron_check_if_pr_should_be_approved: "*/2 * * * *"
+kodus_cron_spend_limit_alert: "0 * * * *"
+kodus_cron_classify_orphaned_sessions: "0 */15 * * * *"
+kodus_cron_stale_review_watchdog: "*/30 * * * *"
+kodus_cron_prune_license_seats: "0 4 * * *"
+kodus_cron_sso_test_session_cleanup: "0 1 * * *"
+
+kodus_postgres_container: db_kodus_postgres
+kodus_postgres_user: kodus
+kodus_postgres_database: kodus_db
+kodus_mongodb_user: kodus
+kodus_mongodb_database: kodus_db
+kodus_rabbitmq_user: kodus
+kodus_rabbitmq_vhost: kodus-ai
+kodus_rabbitmq_hostname: rabbitmq
+
+kodus_compose_networks:
+  - shared-network
+  - monitoring-network
+  - kodus-backend-services
+
+kodus_vault_write: true
+kodus_vault_mount: "kv-{{ vault_kv_env }}"
+kodus_vault_path: platform/kodus/runtime
+
+# Stale review reset (tasks/stale_reviews.yml, tag stale_reviews). Runs after
+# deploy on every converge. Rows at in_progress whose updatedAt is older than
+# the age below are dumped to the controller, then set to error.
+kodus_stale_review_reset: true
+kodus_stale_review_age_minutes: 30
+# Host parent for a private scratch directory holding the dump: off the data
+# volumes, removed after the fetch.
+kodus_stale_review_tmp_dir: /var/tmp
+# Controller directory for the dump (ansible/backups is gitignored).
+kodus_stale_review_backup_dir: "{{ playbook_dir }}/../backups/kodus"
+
+kodus_verify_retries: 30
+kodus_verify_delay: 10

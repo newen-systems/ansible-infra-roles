@@ -1,0 +1,245 @@
+---
+# Templated from the official kodus-installer compose contract.
+# Differences: bind published ports to kodus_bind_address; do not publish
+# database/broker ports; postgres/mongo/rabbit healthchecks so api does
+# not race first boot; no extra worker profile.
+
+{% set _kodus_hosts = kodus_extra_hosts + (kodus_blocked_hosts | map('regex_replace', '$', ':127.0.0.1') | list) %}
+services:
+  kodus-web:
+    image: {{ kodus_web_image }}
+    container_name: kodus-web-prod
+    ports:
+      - "{{ kodus_bind_address }}:{{ kodus_web_port }}:{{ kodus_web_port }}"
+    environment:
+      - NODE_ENV=production
+    networks:
+      - shared-network
+      - kodus-backend-services
+    restart: unless-stopped
+    env_file:
+      - .env
+{% if _kodus_hosts | length > 0 %}
+    extra_hosts:
+{% for h in _kodus_hosts %}
+      - "{{ h }}"
+{% endfor %}
+{% endif %}
+
+  api:
+    image: {{ kodus_api_image }}
+    platform: linux/amd64
+    container_name: kodus-api
+    volumes:
+      - log_volume:/app/logs
+{% if kodus_extra_ca_file | length > 0 %}
+      - "{{ kodus_extra_ca_file }}:/etc/kodus/extra-ca.pem:ro"
+{% endif %}
+    logging:
+      options:
+        max-size: "200m"
+        max-file: "10"
+    ports:
+      - "{{ kodus_bind_address }}:{{ kodus_api_port }}:{{ kodus_api_port }}"
+    environment:
+      - ENV=production
+      - NODE_ENV=production
+{% if kodus_extra_ca_file | length > 0 %}
+      - NODE_EXTRA_CA_CERTS=/etc/kodus/extra-ca.pem
+{% endif %}
+    networks:
+      - shared-network
+      - kodus-backend-services
+    restart: unless-stopped
+    env_file:
+      - .env
+{% if _kodus_hosts | length > 0 %}
+    extra_hosts:
+{% for h in _kodus_hosts %}
+      - "{{ h }}"
+{% endfor %}
+{% endif %}
+    depends_on:
+      - db_kodus_postgres
+      - db_kodus_mongodb
+      - rabbitmq
+
+  worker:
+    image: {{ kodus_worker_image }}
+    platform: linux/amd64
+    container_name: kodus-worker-prod
+    volumes:
+      - log_volume:/app/logs
+{% if kodus_extra_ca_file | length > 0 %}
+      - "{{ kodus_extra_ca_file }}:/etc/kodus/extra-ca.pem:ro"
+{% endif %}
+    logging:
+      options:
+        max-size: "200m"
+        max-file: "10"
+    environment:
+      - ENV=production
+      - NODE_ENV=production
+{% if kodus_extra_ca_file | length > 0 %}
+      - NODE_EXTRA_CA_CERTS=/etc/kodus/extra-ca.pem
+{% endif %}
+      - RUN_MIGRATIONS=false
+    networks:
+      - shared-network
+      - kodus-backend-services
+    restart: unless-stopped
+    env_file:
+      - .env
+{% if _kodus_hosts | length > 0 %}
+    extra_hosts:
+{% for h in _kodus_hosts %}
+      - "{{ h }}"
+{% endfor %}
+{% endif %}
+    depends_on:
+      - db_kodus_postgres
+      - db_kodus_mongodb
+      - rabbitmq
+
+  webhooks:
+    image: {{ kodus_webhook_image }}
+    platform: linux/amd64
+    container_name: kodus-webhooks-prod
+    volumes:
+      - log_volume:/app/logs
+{% if kodus_extra_ca_file | length > 0 %}
+      - "{{ kodus_extra_ca_file }}:/etc/kodus/extra-ca.pem:ro"
+{% endif %}
+    logging:
+      options:
+        max-size: "200m"
+        max-file: "10"
+    ports:
+      - "{{ kodus_bind_address }}:{{ kodus_webhooks_port }}:{{ kodus_webhooks_port }}"
+    environment:
+      - ENV=production
+      - NODE_ENV=production
+{% if kodus_extra_ca_file | length > 0 %}
+      - NODE_EXTRA_CA_CERTS=/etc/kodus/extra-ca.pem
+{% endif %}
+      - API_WEBHOOKS_PORT={{ kodus_webhooks_port }}
+      - RUN_MIGRATIONS=false
+    networks:
+      - shared-network
+      - kodus-backend-services
+    restart: unless-stopped
+    env_file:
+      - .env
+{% if _kodus_hosts | length > 0 %}
+    extra_hosts:
+{% for h in _kodus_hosts %}
+      - "{{ h }}"
+{% endfor %}
+{% endif %}
+    depends_on:
+      - db_kodus_postgres
+      - db_kodus_mongodb
+      - rabbitmq
+
+  kodus-mcp-manager:
+    image: {{ kodus_mcp_manager_image }}
+    platform: linux/amd64
+    container_name: kodus-mcp-manager
+    environment:
+      - NODE_ENV=production
+      - API_MCP_MANAGER_NODE_ENV=production
+    env_file:
+      - .env
+{% if _kodus_hosts | length > 0 %}
+    extra_hosts:
+{% for h in _kodus_hosts %}
+      - "{{ h }}"
+{% endfor %}
+{% endif %}
+    networks:
+      - kodus-backend-services
+      - shared-network
+    restart: unless-stopped
+
+  rabbitmq:
+    image: {{ kodus_rabbitmq_image }}
+    container_name: rabbitmq-prod
+    hostname: {{ kodus_rabbitmq_hostname }}
+    networks:
+      - monitoring-network
+      - shared-network
+    environment:
+      - RABBITMQ_DEFAULT_USER={{ kodus_rabbitmq_user }}
+      - "RABBITMQ_DEFAULT_PASS={{ kodus_runtime.rabbitmq_password }}"
+      - RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=-rabbit heartbeat 60
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - rabbitmq-data-prod:/var/lib/rabbitmq
+    command: /usr/local/bin/init-definitions.sh
+    restart: unless-stopped
+
+  db_kodus_postgres:
+    image: {{ kodus_postgres_image }}
+    container_name: db_kodus_postgres
+    environment:
+      POSTGRES_USER: "{{ kodus_postgres_user }}"
+      POSTGRES_PASSWORD: "{{ kodus_runtime.postgres_password }}"
+      POSTGRES_DB: "{{ kodus_postgres_database }}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - kodus-backend-services
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ kodus_postgres_user }} -d {{ kodus_postgres_database }}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+    restart: unless-stopped
+
+  db_kodus_mongodb:
+    image: {{ kodus_mongodb_image }}
+    container_name: db_kodus_mongodb
+    volumes:
+      - mongodbdata:/data/db
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: "{{ kodus_mongodb_user }}"
+      MONGO_INITDB_ROOT_PASSWORD: "{{ kodus_runtime.mongodb_password }}"
+      MONGO_INITDB_DATABASE: "{{ kodus_mongodb_database }}"
+    networks:
+      - kodus-backend-services
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+    restart: unless-stopped
+
+volumes:
+  log_volume:
+  rabbitmq-data-prod:
+    name: rabbitmq-data-prod
+  pgdata:
+  mongodbdata:
+
+networks:
+  shared-network:
+    external: true
+  monitoring-network:
+    driver: bridge
+    name: monitoring-network
+    external: true
+  kodus-backend-services:
+    driver: bridge
+    name: kodus-backend-services
+    external: true

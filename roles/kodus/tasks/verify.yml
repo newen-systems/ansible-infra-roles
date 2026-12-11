@@ -1,0 +1,164 @@
+---
+# kodus/tasks/verify.yml: tagged [verify]
+# Role-owned proof: HTTP listeners answer on the bound address.
+
+- name: Apply pending kodus stack recreates before probing
+  ansible.builtin.meta: flush_handlers
+
+# Loopback bind: probe on the guest. LAN bind: probe from the controller
+# (a guest curling its own docker-proxy address is dropped by firewalld).
+- name: Query kodus web listener
+  ansible.builtin.uri:
+    url: "http://{{ kodus_bind_address }}:{{ kodus_web_port }}/"
+    status_code: [200, 301, 302, 307, 308]
+    follow_redirects: none
+  register: _kodus_web
+  check_mode: false  # read-only GET; uri does nothing in check mode
+  retries: "{{ kodus_verify_retries | int }}"
+  delay: "{{ kodus_verify_delay | int }}"
+  until: _kodus_web.status | default(0) in [200, 301, 302, 307, 308]
+  delegate_to: "{{ _kodus_verify_delegate }}"
+  become: false  # world-readable HTTP probe
+  changed_when: false
+  vars:
+    _kodus_verify_delegate: >-
+      {{ 'localhost'
+         if kodus_bind_address not in ['127.0.0.1', '::1', 'localhost']
+         else inventory_hostname }}
+
+- name: Query kodus API health
+  ansible.builtin.uri:
+    url: "http://{{ kodus_bind_address }}:{{ kodus_api_port }}/health"
+    status_code: [200, 204]
+  register: _kodus_api_health
+  check_mode: false  # read-only GET; uri does nothing in check mode
+  retries: "{{ kodus_verify_retries | int }}"
+  delay: "{{ kodus_verify_delay | int }}"
+  until: _kodus_api_health.status | default(0) in [200, 204]
+  delegate_to: "{{ _kodus_verify_delegate }}"
+  become: false
+  changed_when: false
+  vars:
+    _kodus_verify_delegate: >-
+      {{ 'localhost'
+         if kodus_bind_address not in ['127.0.0.1', '::1', 'localhost']
+         else inventory_hostname }}
+
+- name: Query kodus webhook listener
+  ansible.builtin.uri:
+    url: "http://{{ kodus_bind_address }}:{{ kodus_webhooks_port }}/health"
+    status_code: [200, 204, 404]
+  register: _kodus_hooks
+  check_mode: false  # read-only GET; uri does nothing in check mode
+  retries: "{{ kodus_verify_retries | int }}"
+  delay: "{{ kodus_verify_delay | int }}"
+  until: _kodus_hooks.status | default(0) in [200, 204, 404]
+  delegate_to: "{{ _kodus_verify_delegate }}"
+  become: false
+  changed_when: false
+  vars:
+    _kodus_verify_delegate: >-
+      {{ 'localhost'
+         if kodus_bind_address not in ['127.0.0.1', '::1', 'localhost']
+         else inventory_hostname }}
+
+- name: Prove web container reaches API over compose DNS
+  become: true  # root: docker.sock
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - kodus-web-prod
+      - curl
+      - --fail
+      - --silent
+      - --show-error
+      - "http://kodus-api:{{ kodus_api_port }}/health"
+  register: _kodus_web_to_api
+  changed_when: false
+  check_mode: false  # read-only probe; the assert below needs its output
+
+# Node in the worker, the process that calls them: every address a blocked
+# name resolves to is loopback, and an HTTPS connect to it is refused.
+- name: Probe blocked hosts from the worker container
+  become: true  # root: docker.sock
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - kodus-worker-prod
+      - node
+      - -e
+      - >-
+        const dns = require('dns'); const https = require('https'); const h = process.argv[1];
+        dns.lookup(h, { all: true }, (e, a) => {
+        const addrs = e ? [] : a.map((x) => x.address);
+        https.get({ host: h, path: '/', timeout: 5000 }, () => out('connected'))
+        .on('timeout', function () { this.destroy(); out('timeout'); })
+        .on('error', (err) => out(err.code));
+        function out(c) { console.log(JSON.stringify({ addrs, connect: c })); process.exit(0); } });
+      - "{{ item }}"
+  loop: "{{ kodus_blocked_hosts }}"
+  register: _kodus_blocked_probe
+  changed_when: false
+  check_mode: false  # read-only probe; the assert below parses its output
+
+- name: Assert blocked hosts stay inside the container
+  ansible.builtin.assert:
+    that:
+      - _probe.addrs | length > 0
+      - _probe.addrs | reject('in', ['127.0.0.1', '::1']) | list | length == 0
+      - _probe.connect == 'ECONNREFUSED'
+    fail_msg: "{{ item.item }} from kodus-worker-prod: {{ _probe }}"
+    quiet: true
+  loop: "{{ _kodus_blocked_probe.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  vars:
+    _probe: "{{ item.stdout | from_json }}"
+
+- name: Read models offered by the inference endpoint
+  ansible.builtin.uri:
+    url: "{{ kodus_llm_base_url }}/models"
+    method: GET
+    # Same trust as the containers, which is all that matters for reviews.
+    ca_path: "{{ kodus_extra_ca_file if kodus_extra_ca_file | length > 0 else omit }}"
+    return_content: true
+    status_code: [200]
+    headers:
+      Authorization: "Bearer {{ kodus_runtime.llm_api_key }}"
+  register: _kodus_llm_models
+  check_mode: false  # read-only GET; uri does nothing in check mode
+  changed_when: false
+  no_log: true
+
+# A model id the endpoint does not serve is not a startup error: the review
+# agent 404s per request, the pipeline aggregates zero suggestions, and every
+# review reports "no issues found". Assert the id here so a silent always-pass
+# gate cannot survive a deploy.
+- name: Assert the configured model exists at the inference endpoint
+  ansible.builtin.assert:
+    that:
+      - ([kodus_llm_model] + kodus_llm_aux_models) | difference(
+          _kodus_llm_models.json.data | default([]) | map(attribute='id')
+          | map('regex_replace', ':latest$', '') | list) | length == 0
+    fail_msg: >-
+      {{ kodus_llm_base_url }} does not serve every required model
+      {{ [kodus_llm_model] + kodus_llm_aux_models }}. Reviews would silently
+      return zero findings, or force every severity to medium. Available:
+      {{ _kodus_llm_models.json.data | default([]) | map(attribute='id') | list }}
+    success_msg: >-
+      {{ kodus_llm_base_url }} serves
+      {{ [kodus_llm_model] + kodus_llm_aux_models }}
+
+- name: Assert kodus listeners answered
+  ansible.builtin.assert:
+    that:
+      - _kodus_web.status | default(0) in [200, 301, 302, 307, 308]
+      - _kodus_api_health.status | default(0) in [200, 204]
+      - _kodus_hooks.status | default(0) in [200, 204, 404]
+    fail_msg: >-
+      Kodus HTTP listeners did not answer on
+      {{ kodus_bind_address }}:{{ kodus_web_port }}/{{ kodus_api_port }}/{{ kodus_webhooks_port }}.
+    success_msg: >-
+      Kodus web/api/hooks listening on {{ kodus_bind_address }}

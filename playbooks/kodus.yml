@@ -1,0 +1,7 @@
+---
+- name: Configure Kodus on prepared container hosts
+  hosts: kodus
+  gather_facts: false
+  roles:
+    - role: kodus
+      tags: [kodus]

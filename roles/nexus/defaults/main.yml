@@ -248,3 +248,29 @@ nexus_repositories:
       flat: false
     proxy:
       remoteUrl: http://deb.debian.org/debian
+
+  # Apt (Ubuntu LTS runtime images)
+  - name: apt-ubuntu-noble-proxy
+    format: apt
+    type: proxy
+    apt:
+      distribution: noble
+      flat: false
+    proxy:
+      remoteUrl: https://archive.ubuntu.com/ubuntu
+  - name: apt-ubuntu-updates-noble-proxy
+    format: apt
+    type: proxy
+    apt:
+      distribution: noble-updates
+      flat: false
+    proxy:
+      remoteUrl: https://archive.ubuntu.com/ubuntu
+  - name: apt-ubuntu-security-noble-proxy
+    format: apt
+    type: proxy
+    apt:
+      distribution: noble-security
+      flat: false
+    proxy:
+      remoteUrl: https://security.ubuntu.com/ubuntu
