@@ -68,57 +68,9 @@ If you forget to run `unlock-ansible`, the script will prompt interactively as a
 
 ---
 
-## VMware Dynamic Inventory (`unlock-vmware`)
+## Hypervisor dynamic inventory credentials
 
-### Setup
-
-Add the shell function to your shell profile. Host and username have defaults — only the password is prompted.
-
-**Zsh** (`~/.zshrc`):
-
-```zsh
-unlock-vmware() {
-  export VMWARE_HOST="${VMWARE_HOST:-vcsa01.yourdomain.local}"
-  export VMWARE_USER="${VMWARE_USER:-ansible@vsphere.local}"
-  read -rs 'pw?vCenter Password: '
-  echo
-  export VMWARE_PASSWORD="$pw"
-  echo "VMWARE_HOST=$VMWARE_HOST  VMWARE_USER=$VMWARE_USER  VMWARE_PASSWORD=set"
-}
-```
-
-**Bash** (`~/.bashrc`):
-
-```bash
-unlock-vmware() {
-  export VMWARE_HOST="${VMWARE_HOST:-vcsa01.yourdomain.local}"
-  export VMWARE_USER="${VMWARE_USER:-ansible@vsphere.local}"
-  read -rsp 'vCenter Password: ' pw
-  echo
-  export VMWARE_PASSWORD="$pw"
-  echo "VMWARE_HOST=$VMWARE_HOST  VMWARE_USER=$VMWARE_USER  VMWARE_PASSWORD=set"
-}
-```
-
-### Usage
-
-```bash
-# Set vCenter credentials once per session
-unlock-vmware
-
-# Use VMware dynamic inventory
-ansible-inventory -i plugins/inventory/vmware_vms.yml --list
-ansible-playbook -i plugins/inventory/vmware_vms.yml playbooks/my-playbook.yml
-
-# Override host or user for a different vCenter
-VMWARE_HOST=vcsa02.yourdomain.local unlock-vmware
-```
-
-### How It Works
-
-- `VMWARE_HOST` and `VMWARE_USER` use defaults if not already set (override by exporting before calling)
-- Only the password is prompted interactively
-- The `vmware.vmware.vms` inventory plugin reads all three env vars automatically
+The shell function for the hypervisor dynamic-inventory credentials lives in the README of `inventories/vmware`.
 
 ---
 
@@ -126,7 +78,4 @@ VMWARE_HOST=vcsa02.yourdomain.local unlock-vmware
 
 - Credentials live only in the shell session's environment — not on disk
 - Closing the terminal clears all variables
-- Run both functions to unlock Ansible Vault and VMware in one session:
-  ```bash
-  unlock-ansible && unlock-vmware
-  ```
+- Run `unlock-ansible` together with the hypervisor inventory function to unlock both in one session.
