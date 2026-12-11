@@ -78,6 +78,11 @@
       when: hashicorp_vault_manage_policies | bool
       tags: [policies]
 
+    - name: Seed declared canonical KV credentials
+      ansible.builtin.import_tasks: kv_credentials.yml
+      when: hashicorp_vault_kv_credentials | length > 0
+      tags: [kv_credentials]
+
     - name: "LDAP — auth method + group->policy mappings (FreeIPA)"
       ansible.builtin.import_tasks: ldap.yml
       when: hashicorp_vault_ldap_enabled | bool

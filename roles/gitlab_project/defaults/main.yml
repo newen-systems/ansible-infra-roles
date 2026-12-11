@@ -1,0 +1,30 @@
+---
+# gitlab_project: project settings and webhooks on a GitLab instance, over the API.
+# The instance URL, token, project list and values belong in inventory.
+
+gitlab_project_enabled: true
+
+# API base, e.g. https://git.example.internal/api/v4
+gitlab_project_api_url: ""
+# Token with api scope and at least Maintainer on every listed project.
+gitlab_project_token: ""
+
+# Full paths (group/project) to manage.
+gitlab_project_projects: []
+
+# Project attributes, as accepted by PUT /projects/:id. Only keys listed
+# here are compared and set; everything else is left alone.
+gitlab_project_settings: {}
+
+# Webhooks, matched to existing hooks by url. Keys are the hook attributes
+# accepted by POST/PUT /projects/:id/hooks. A hook secret token cannot be read
+# back from the API, so `token` is sent on create only, never compared.
+gitlab_project_hooks: []
+
+# Additive project-runner assignments: full project path -> existing runner IDs.
+# Never removes runners already assigned by another owner.
+gitlab_project_runner_assignments: {}
+
+# Additive tag protection: project path -> patterns, created by Maintainers only.
+# Existing rules are verified, never removed or silently weakened.
+gitlab_project_protected_tags: {}

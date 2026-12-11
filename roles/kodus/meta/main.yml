@@ -1,0 +1,22 @@
+---
+galaxy_info:
+  role_name: kodus
+  author: longy
+  description: >-
+    Deploy Kodus Community (Compose) for self-hosted AI code review.
+    Generates runtime secrets once, persists them to HashiCorp Vault,
+    and verifies HTTP listeners on the host.
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: EL
+      versions: ["9"]
+  galaxy_tags:
+    - kodus
+    - review
+    - docker
+
+# Collections used (install via repo requirements.yml):
+#   community.docker: docker_network, docker_compose_v2
+#   community.hashi_vault: vault_kv2_write
+dependencies: []

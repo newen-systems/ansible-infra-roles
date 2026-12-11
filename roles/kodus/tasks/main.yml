@@ -1,0 +1,47 @@
+---
+# kodus: phase orchestrator.
+# No-tag run: install, secrets, configure, deploy, stale_reviews, verify, review_settings
+
+- name: Skip kodus (kodus_enabled is false)
+  ansible.builtin.debug:
+    msg: "kodus_enabled is false, skipping kodus"
+  when: not (kodus_enabled | bool)
+  tags: [always]
+
+- name: Configure kodus
+  when: kodus_enabled | bool
+  block:
+
+    - name: Import install phase
+      ansible.builtin.import_tasks: install.yml
+      tags: [install]
+
+    - name: Import secrets phase
+      ansible.builtin.import_tasks: resolve_secrets.yml
+      tags: [secrets]
+
+    - name: Import configure phase
+      ansible.builtin.import_tasks: configure.yml
+      tags: [configure]
+
+    - name: Import deploy phase
+      ansible.builtin.import_tasks: deploy.yml
+      tags: [deploy]
+
+    - name: Apply a pending stack recreate before the stale review check
+      ansible.builtin.meta: flush_handlers
+      tags: [deploy, stale_reviews]
+
+    - name: Import stale review phase
+      ansible.builtin.import_tasks: stale_reviews.yml
+      when: kodus_stale_review_reset | bool
+      tags: [stale_reviews]
+
+    - name: Import verify phase
+      ansible.builtin.import_tasks: verify.yml
+      tags: [verify]
+
+    - name: Import review settings phase
+      ansible.builtin.import_tasks: review_settings.yml
+      when: kodus_code_review_config | length > 0
+      tags: [review_settings]

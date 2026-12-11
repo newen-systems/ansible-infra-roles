@@ -1,0 +1,47 @@
+---
+# gitlab_project: phase orchestrator. API calls only, run on the controller.
+
+- name: Skip gitlab_project (gitlab_project_enabled is false)
+  ansible.builtin.debug:
+    msg: "gitlab_project_enabled is false, skipping gitlab_project"
+  when: not (gitlab_project_enabled | bool)
+  tags: [always]
+
+- name: Configure GitLab projects
+  when: gitlab_project_enabled | bool
+  block:
+    - name: Assert the GitLab API inputs are set
+      ansible.builtin.assert:
+        that:
+          - gitlab_project_api_url | length > 0
+          - gitlab_project_token | length > 0
+          - gitlab_project_hooks | map(attribute='url') | list | length
+            == gitlab_project_hooks | map(attribute='url') | unique | list | length
+        fail_msg: >-
+          Set gitlab_project_api_url and gitlab_project_token, and give every
+          entry in gitlab_project_hooks a distinct url.
+      no_log: true
+
+    - name: Apply settings and hooks per project
+      ansible.builtin.include_tasks: project.yml
+      loop: "{{ gitlab_project_projects }}"
+      loop_control:
+        loop_var: gitlab_project_path
+
+    - name: Assign declared runners to projects
+      ansible.builtin.include_tasks: runners.yml
+      loop: "{{ gitlab_project_runner_assignments | dict2items }}"
+      loop_control:
+        loop_var: gitlab_project_runner_assignment
+        label: "{{ gitlab_project_runner_assignment.key }}"
+
+    - name: Configure declared protected release tags
+      ansible.builtin.include_tasks:
+        file: protected_tags.yml
+        apply:
+          tags: [protected_tags]
+      loop: "{{ gitlab_project_protected_tags | dict2items }}"
+      loop_control:
+        loop_var: gitlab_project_tag_protection
+        label: "{{ gitlab_project_tag_protection.key }}"
+      tags: [protected_tags]

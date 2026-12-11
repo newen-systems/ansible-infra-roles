@@ -1,0 +1,42 @@
+---
+argument_specs:
+  main:
+    short_description: Keep GitLab project settings and webhooks at declared values.
+    description:
+      - Reads each project and its hooks through the REST API and writes only what differs.
+      - Re-reads after writing and asserts the declared values are live.
+      - API calls run on the controller.
+    options:
+      gitlab_project_enabled:
+        type: bool
+        default: true
+        description: Role enable gate.
+      gitlab_project_api_url:
+        type: str
+        required: true
+        description: API base URL ending in /api/v4.
+      gitlab_project_token:
+        type: str
+        required: true
+        no_log: true
+        description: Token with api scope and Maintainer on every listed project.
+      gitlab_project_projects:
+        type: list
+        elements: str
+        default: []
+        description: Full project paths (group/project).
+      gitlab_project_settings:
+        type: dict
+        default: {}
+        description: Project attributes for PUT /projects/:id. Only these keys are compared.
+      gitlab_project_hooks:
+        type: list
+        elements: dict
+        default: []
+        description: >-
+          Webhooks matched by url. Keys are hook attributes for POST/PUT
+          /projects/:id/hooks. token is sent on create only.
+      gitlab_project_runner_assignments:
+        type: dict
+        default: {}
+        description: Additive mapping of full project paths to existing runner IDs.

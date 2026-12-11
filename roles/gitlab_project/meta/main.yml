@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  role_name: gitlab_project
+  author: longy
+  description: >-
+    Keep GitLab project settings and webhooks at declared values through
+    the REST API, changing only what differs.
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: GenericLinux
+      versions: [all]
+  galaxy_tags:
+    - gitlab
+dependencies: []

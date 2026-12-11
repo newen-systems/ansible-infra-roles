@@ -271,3 +271,17 @@ ansible-playbook ... playbooks/vault_cluster.yml --list-tags
 - **Do not `--limit` a subset during `deploy`/`init`.** Topology is derived
   from the play's hosts, so a limited run would misconfigure Raft. Target the
   whole group, or pin `hashicorp_vault_nodes` explicitly in inventory.
+
+## Create-only KV credentials
+
+`hashicorp_vault_kv_credentials` declares `{path, username, owner, purpose}` records
+in the canonical `kv` mount. Set `hashicorp_vault_kv_credentials_url` to your
+controller-reachable Vault URL and run `--tags kv_credentials`. The controller
+needs Vault CLI plus the role's existing `community.hashi_vault`/hvac environment.
+Authentication uses the normal token file; root is refused.
+
+An absent record gets a cryptographically generated opaque robot secret, stored
+immediately with its username using CAS0. Existing data is validated and never
+rotated or overwritten. Authentication/transport errors and malformed successful
+reads stop the run. Provenance is patched into custom metadata without replacing
+other keys. Check mode performs reads and validation only.

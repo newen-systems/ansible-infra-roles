@@ -1,0 +1,20 @@
+---
+# kodus/tasks/install.yml: tagged [install]
+
+- name: Create kodus directories
+  become: true  # root: writes under /opt
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  loop:
+    - "{{ kodus_base_dir }}"
+
+- name: Create kodus Compose networks
+  become: true  # root: docker.sock
+  community.docker.docker_network:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ kodus_compose_networks }}"

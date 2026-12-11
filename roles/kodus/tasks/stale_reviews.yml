@@ -1,0 +1,165 @@
+---
+# kodus/tasks/stale_reviews.yml, tagged [stale_reviews]
+# A Kodus restart drops reviews in flight but leaves their automation_execution
+# rows at status in_progress. Every later trigger for that merge request then
+# logs "Code review already in progress" and never reviews. This phase marks
+# those rows as error. A row counts as stale only when it was last updated
+# before the worker container started (no live process can own it) and more
+# than kodus_stale_review_age_minutes ago. The cutoff is fixed once, so the
+# count, the dump and the UPDATE cover the same rows. Database host safety:
+# the table is dumped to the controller and read back before the update, and
+# check mode only counts.
+
+- name: Read when the Kodus worker container started
+  become: true  # root: docker.sock
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{{ '{{' }}.State.StartedAt{{ '}}' }}", kodus-worker-prod]
+  register: _kodus_worker_started
+  changed_when: false
+  check_mode: false  # read-only inspect
+
+# Prints "<cutoff>|<count>". updatedAt is a UTC timestamp without time zone.
+- name: Fix the cutoff and count stale in-progress Kodus reviews
+  become: true  # root: docker.sock
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ kodus_postgres_container }}"
+      - psql
+      - -U
+      - "{{ kodus_postgres_user }}"
+      - -d
+      - "{{ kodus_postgres_database }}"
+      - -v
+      - ON_ERROR_STOP=1
+      - -tAc
+      - >-
+        WITH c AS (SELECT (least(now() - interval '{{ kodus_stale_review_age_minutes | int }} minutes',
+        '{{ _kodus_worker_started.stdout | trim }}'::timestamptz) AT TIME ZONE 'UTC') AS cutoff)
+        SELECT c.cutoff, count(a.uuid) FROM c LEFT JOIN automation_execution a
+        ON a.status = 'in_progress' AND a."updatedAt" < c.cutoff GROUP BY c.cutoff
+  register: _kodus_stale_count
+  changed_when: false
+  check_mode: false  # read-only SELECT; check mode reports this count
+
+- name: Record the stale review cutoff and count
+  ansible.builtin.set_fact:
+    _kodus_stale_cutoff: "{{ (_kodus_stale_count.stdout | trim).split('|')[0] }}"
+    _kodus_stale_rows: "{{ (_kodus_stale_count.stdout | trim).split('|')[1] | int }}"
+
+- name: Report stale in-progress Kodus reviews
+  ansible.builtin.debug:
+    msg: >-
+      {{ _kodus_stale_rows }} automation_execution row(s) at in_progress last
+      updated before {{ _kodus_stale_cutoff }} UTC
+      {{ '(check mode: nothing changed)' if ansible_check_mode else '' }}
+
+- name: Back up and reset stale Kodus reviews
+  when:
+    - (_kodus_stale_rows | int) > 0
+    - not ansible_check_mode
+  block:
+    # A private mkdtemp directory (0700, random name) so no local user can
+    # pre-create the dump path in a shared scratch directory.
+    - name: Create a private scratch directory for the dump
+      become: true  # root: the dump is written by root
+      ansible.builtin.tempfile:
+        state: directory
+        path: "{{ kodus_stale_review_tmp_dir }}"
+        prefix: kodus-stale-reviews.
+      register: _kodus_stale_dump_dir
+
+    - name: Name the dump once for this run
+      ansible.builtin.set_fact:
+        _kodus_stale_dump_tmp: >-
+          {{ _kodus_stale_dump_dir.path }}/kodus-automation_execution-{{ now(utc=true, fmt='%Y%m%dT%H%M%SZ') }}.dump
+
+    - name: Dump automation_execution to a host temp file outside the data disks
+      become: true  # root: docker.sock
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail && umask 077 &&
+          docker exec {{ kodus_postgres_container | quote }}
+          pg_dump -U {{ kodus_postgres_user | quote }} -d {{ kodus_postgres_database | quote }}
+          -t automation_execution -Fc > {{ _kodus_stale_dump_tmp | quote }}
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Read the dump back
+      become: true  # root: docker.sock and the root-owned dump
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail &&
+          docker exec -i {{ kodus_postgres_container | quote }} pg_restore --list
+          < {{ _kodus_stale_dump_tmp | quote }}
+        executable: /bin/bash
+      register: _kodus_stale_dump_list
+      changed_when: false
+      failed_when: >-
+        _kodus_stale_dump_list.rc != 0 or
+        'TABLE DATA public automation_execution' not in _kodus_stale_dump_list.stdout
+
+    - name: Create the controller backup directory, owner only
+      ansible.builtin.file:
+        path: "{{ kodus_stale_review_backup_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      become: false  # controller directory owned by the operator
+
+    - name: Copy the dump to the controller
+      become: true  # root: the dump is root-owned
+      ansible.builtin.fetch:
+        src: "{{ _kodus_stale_dump_tmp }}"
+        dest: "{{ kodus_stale_review_backup_dir }}/{{ inventory_hostname }}-{{ _kodus_stale_dump_tmp | basename }}"
+        flat: true
+        validate_checksum: true
+
+    - name: Restrict the controller copy to its owner
+      ansible.builtin.file:
+        path: "{{ kodus_stale_review_backup_dir }}/{{ inventory_hostname }}-{{ _kodus_stale_dump_tmp | basename }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false  # controller file owned by the operator
+
+    - name: Mark stale in-progress Kodus reviews as error
+      become: true  # root: docker.sock
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ kodus_postgres_container }}"
+          - psql
+          - -U
+          - "{{ kodus_postgres_user }}"
+          - -d
+          - "{{ kodus_postgres_database }}"
+          - -v
+          - ON_ERROR_STOP=1
+          - -tAc
+          # The CTE makes psql print only the number of rows changed.
+          - >-
+            WITH reset AS (UPDATE automation_execution
+            SET status = 'error',
+            "errorMessage" = 'stale in_progress after kodus restart',
+            "updatedAt" = now()
+            WHERE status = 'in_progress'
+            AND "updatedAt" < '{{ _kodus_stale_cutoff }}'::timestamp
+            RETURNING 1) SELECT count(*) FROM reset
+      register: _kodus_stale_update
+      changed_when: (_kodus_stale_update.stdout | trim | int) > 0
+
+    - name: Report reset Kodus reviews
+      ansible.builtin.debug:
+        msg: >-
+          {{ _kodus_stale_update.stdout | trim }} stale review(s) set to error (backup:
+          {{ kodus_stale_review_backup_dir }}/{{ inventory_hostname }}-{{ _kodus_stale_dump_tmp | basename }})
+
+  always:
+    - name: Remove the host scratch directory and its dump
+      become: true  # root: the directory is root-owned
+      ansible.builtin.file:
+        path: "{{ _kodus_stale_dump_dir.path }}"
+        state: absent
+      when: _kodus_stale_dump_dir is defined and _kodus_stale_dump_dir.path is defined

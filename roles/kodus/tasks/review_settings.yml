@@ -1,0 +1,203 @@
+---
+# kodus/tasks/review_settings.yml: tagged [review_settings]
+# Applies kodus_code_review_config as the team's GLOBAL code-review
+# settings through the Kodus API, and only when a value differs.
+# Kodus merges the POST into what is stored; a list replaces the stored
+# list wholesale (ignorePaths included).
+
+- name: Assert kodus_code_review_config holds no paid-plan settings
+  ansible.builtin.assert:
+    that:
+      - kodus_code_review_config.keys() | intersect(kodus_paid_plan_settings) | length == 0
+    fail_msg: >-
+      {{ kodus_code_review_config.keys() | intersect(kodus_paid_plan_settings) }}
+      need a Teams or Enterprise licence. This deployment is Community.
+    quiet: true
+
+- name: Apply pending kodus stack recreates before calling the API
+  ansible.builtin.meta: flush_handlers
+
+- name: Assert the kodus admin login is in Vault
+  ansible.builtin.assert:
+    that:
+      - _kodus_vault_existing.admin_email | default('') | length > 0
+      - _kodus_vault_existing.admin_password | default('') | length > 0
+    fail_msg: >-
+      admin_email and admin_password must be stored at
+      {{ kodus_vault_mount }}/{{ kodus_vault_path }} (the first UI operator).
+  no_log: true
+
+- name: Log in to the kodus API as the admin user
+  ansible.builtin.uri:
+    url: "{{ _kodus_api }}/auth/login"
+    method: POST
+    body_format: json
+    body:
+      email: "{{ _kodus_vault_existing.admin_email }}"
+      password: "{{ _kodus_vault_existing.admin_password }}"
+    status_code: [200, 201]
+  register: _kodus_login
+  retries: "{{ kodus_verify_retries | int }}"
+  delay: "{{ kodus_verify_delay | int }}"
+  until: _kodus_login.status | default(0) in [200, 201]
+  become: false  # loopback HTTP, no host privilege
+  no_log: true
+  vars:
+    _kodus_api: "http://{{ kodus_bind_address }}:{{ kodus_api_port }}"
+
+- name: Read the kodus team
+  ansible.builtin.uri:
+    url: "{{ _kodus_api }}/team/"
+    headers:
+      Authorization: "Bearer {{ _kodus_token }}"
+  register: _kodus_teams
+  become: false  # loopback HTTP, no host privilege
+  no_log: true  # bearer token in args
+  vars:
+    _kodus_api: "http://{{ kodus_bind_address }}:{{ kodus_api_port }}"
+    _kodus_token: "{{ _kodus_login.json.data.accessToken }}"
+
+- name: Assert kodus has exactly one team to configure
+  ansible.builtin.assert:
+    that:
+      - _kodus_teams.json.data | length == 1
+    fail_msg: >-
+      Expected one Kodus team, found {{ _kodus_teams.json.data | length }}.
+      This role sets team-global settings and will not guess which team.
+
+- name: Read and apply the code-review settings
+  vars:
+    _kodus_api: "http://{{ kodus_bind_address }}:{{ kodus_api_port }}"
+    _kodus_token: "{{ _kodus_login.json.data.accessToken }}"
+    _kodus_team_id: "{{ _kodus_teams.json.data[0].uuid }}"
+    _kodus_settings_url: >-
+      {{ _kodus_api }}/parameters/code-review-parameter?teamId={{ _kodus_team_id }}&includeFileOverlay=false
+  block:
+    - name: Read the resolved code-review settings
+      ansible.builtin.uri:
+        url: "{{ _kodus_settings_url }}"
+        headers:
+          Authorization: "Bearer {{ _kodus_token }}"
+      register: _kodus_before
+      become: false  # loopback HTTP, no host privilege
+      no_log: true  # bearer token in args
+
+    - name: Post the code-review settings that differ
+      ansible.builtin.uri:
+        url: "{{ _kodus_api }}/parameters/create-or-update-code-review"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ _kodus_token }}"
+        body_format: json
+        body:
+          organizationAndTeamData:
+            teamId: "{{ _kodus_team_id }}"
+          configValue: "{{ kodus_code_review_config }}"
+        status_code: [200, 201]
+      when: _current != (_current | combine(kodus_code_review_config, recursive=True))
+      changed_when: true
+      become: false  # loopback HTTP, no host privilege
+      no_log: true  # bearer token in args
+      vars:
+        _current: "{{ _kodus_before.json.data.configValue.configs | kodus_unwrap }}"
+
+    - name: Re-read the resolved code-review settings
+      ansible.builtin.uri:
+        url: "{{ _kodus_settings_url }}"
+        headers:
+          Authorization: "Bearer {{ _kodus_token }}"
+      register: _kodus_after
+      become: false  # loopback HTTP, no host privilege
+      no_log: true  # bearer token in args
+
+    - name: Assert every declared setting is live
+      ansible.builtin.assert:
+        that:
+          - _current == (_current | combine(kodus_code_review_config, recursive=True))
+        fail_msg: >-
+          Kodus did not store every key in kodus_code_review_config. It drops
+          unknown keys silently, so check the key names against the running
+          version's default-kodus-config.yml.
+      vars:
+        _current: "{{ _kodus_after.json.data.configValue.configs | kodus_unwrap }}"
+
+# Kodus reviews only repositories selected for the team; a webhook from any
+# other repository is logged "No active automation found" and dropped.
+# Append-only: a repository selected by hand stays selected.
+- name: Select the kodus review repositories
+  when: kodus_repositories | length > 0
+  vars:
+    _kodus_api: "http://{{ kodus_bind_address }}:{{ kodus_api_port }}"
+    _kodus_token: "{{ _kodus_login.json.data.accessToken }}"
+    _kodus_team_id: "{{ _kodus_teams.json.data[0].uuid }}"
+  block:
+    - name: Read repositories the git integration offers
+      ansible.builtin.uri:
+        url: "{{ _kodus_api }}/code-management/repositories/org?teamId={{ _kodus_team_id }}"
+        headers:
+          Authorization: "Bearer {{ _kodus_token }}"
+      register: _kodus_repos
+      become: false  # loopback HTTP, no host privilege
+      no_log: true  # bearer token in args
+      check_mode: false  # read-only
+      failed_when: false  # status asserted next, without the token
+
+    - name: Assert the repository list was read
+      ansible.builtin.assert:
+        that:
+          - _kodus_repos.status | default(0) == 200
+        fail_msg: >-
+          GET code-management/repositories/org returned {{ _kodus_repos.status | default('none') }}:
+          {{ _kodus_repos.json.message | default(_kodus_repos.msg | default('')) }}
+        quiet: true
+
+    - name: Assert every listed repository is offered by the integration
+      ansible.builtin.assert:
+        that:
+          - _missing | length == 0
+        fail_msg: "Not offered by the Kodus git integration: {{ _missing }}"
+        quiet: true
+      vars:
+        _missing: "{{ kodus_repositories | difference(_kodus_repos.json.data | map(attribute='full_name')) }}"
+
+    - name: Append unselected repositories to the team selection
+      ansible.builtin.uri:
+        url: "{{ _kodus_api }}/code-management/repositories"
+        method: POST
+        body_format: json
+        body:
+          teamId: "{{ _kodus_team_id }}"
+          type: append
+          repositories: "{{ _add }}"
+        headers:
+          Authorization: "Bearer {{ _kodus_token }}"
+        status_code: [200, 201]
+      become: false  # loopback HTTP, no host privilege
+      no_log: true  # bearer token in args
+      when: _add | length > 0
+      changed_when: true
+      vars:
+        _add: >-
+          {{ _kodus_repos.json.data
+             | selectattr('full_name', 'in', kodus_repositories)
+             | rejectattr('selected')
+             | list }}
+
+    - name: Read the team's selected repositories
+      ansible.builtin.uri:
+        url: "{{ _kodus_api }}/code-management/repositories/org?teamId={{ _kodus_team_id }}&isSelected=true"
+        headers:
+          Authorization: "Bearer {{ _kodus_token }}"
+      register: _kodus_selected
+      become: false  # loopback HTTP, no host privilege
+      no_log: true  # bearer token in args
+      check_mode: false  # read-only
+
+    - name: Assert every listed repository is selected
+      ansible.builtin.assert:
+        that:
+          - _unselected | length == 0
+        fail_msg: "Still not selected in Kodus: {{ _unselected }}"
+        success_msg: "{{ kodus_repositories | length }} repositories selected"
+      vars:
+        _unselected: "{{ kodus_repositories | difference(_kodus_selected.json.data | map(attribute='full_name')) }}"

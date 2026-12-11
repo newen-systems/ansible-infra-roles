@@ -1,0 +1,137 @@
+---
+argument_specs:
+  main:
+    short_description: Deploy Kodus Community (Compose) for self-hosted AI code review.
+    description:
+      - Installs the official Compose stack (web, api, worker, webhooks, broker, databases).
+      - Generates runtime secrets once and merges them into HashiCorp Vault.
+      - Verifies HTTP listeners on the bound host address.
+    options:
+      kodus_enabled:
+        type: bool
+        default: true
+        description: Role enable gate.
+      kodus_web_public_url:
+        type: str
+        required: true
+        description: Public HTTPS URL of the web UI (what browsers dial).
+      kodus_api_public_url:
+        type: str
+        required: true
+        description: Public HTTPS URL of the API (what the CLI dials).
+      kodus_hooks_public_url:
+        type: str
+        required: true
+        description: Public HTTPS URL of the webhook listener.
+      kodus_api_public_hostname:
+        type: str
+        required: true
+        description: Public API hostname without scheme (certs, extra_hosts).
+      kodus_web_api_hostname:
+        type: str
+        required: false
+        default: localhost
+        description: >-
+          Hostname the web container uses for NextAuth server-side API
+          calls. localhost is rewritten to GLOBAL_API_CONTAINER_NAME.
+          Do not set the public TLS name here.
+      kodus_web_api_port:
+        type: str
+        required: false
+        default: "{{ kodus_api_port }}"
+        description: Port paired with kodus_web_api_hostname (compose API port).
+      kodus_git_webhook_url:
+        type: str
+        required: true
+        description: Webhook URL advertised to the git provider.
+      kodus_llm_base_url:
+        type: str
+        required: true
+        description: OpenAI-compatible base URL. Inventory sets the provider.
+      kodus_llm_model:
+        type: str
+        required: true
+        description: Model id the OpenAI-compatible endpoint serves.
+      kodus_llm_aux_models:
+        type: list
+        elements: str
+        required: false
+        default: []
+        description: >-
+          Extra model ids the endpoint must serve because Kodus hardcodes
+          them for its severity and formatter stages (e.g. gpt-5.4-mini).
+      kodus_blocked_hosts:
+        type: list
+        elements: str
+        required: false
+        default: [api.openai.com]
+        description: >-
+          Host names pinned to 127.0.0.1 in every Kodus container, so calls
+          the product hardcodes to them fail locally instead of leaving the
+          estate.
+      kodus_extra_ca_file:
+        type: str
+        required: false
+        default: ""
+        description: >-
+          Host path of a PEM bundle the api, worker and webhooks containers
+          trust in addition to Node's built-in CAs (NODE_EXTRA_CA_CERTS).
+      kodus_repositories:
+        type: list
+        elements: str
+        required: false
+        default: []
+        description: >-
+          Repositories (the git integration's full_name) selected for review.
+          Missing ones are appended; none are removed.
+      kodus_code_review_config:
+        type: dict
+        required: false
+        default: {}
+        description: >-
+          Team-global code-review settings posted to the Kodus API, in the
+          configValue shape of the running version's default-kodus-config.yml.
+          Only differing values are posted. Lists replace the stored list.
+          Empty leaves the product defaults.
+      kodus_paid_plan_settings:
+        type: list
+        elements: str
+        default: [linkedRepositories]
+        description: >-
+          Top-level code-review keys that need a paid Kodus plan. review_settings
+          fails if kodus_code_review_config sets any of them.
+      kodus_bind_address:
+        type: str
+        required: false
+        default: "{{ ansible_host }}"
+        description: Address published listeners bind to.
+      kodus_postgres_container:
+        type: str
+        default: db_kodus_postgres
+        description: Container name of the Kodus PostgreSQL service.
+      kodus_stale_review_reset:
+        type: bool
+        default: true
+        description: >-
+          After deploy, dump automation_execution to the controller and mark
+          reviews stuck at in_progress as error. Check mode only counts them.
+      kodus_stale_review_age_minutes:
+        type: int
+        default: 30
+        description: An in_progress row older than this (by updatedAt) counts as stale.
+      kodus_stale_review_tmp_dir:
+        type: str
+        default: /var/tmp
+        description: Host parent directory for the private dump scratch directory, off the data volumes.
+      kodus_stale_review_backup_dir:
+        type: str
+        default: "{{ playbook_dir }}/../backups/kodus"
+        description: Controller directory the dump is fetched into.
+      kodus_vault_write:
+        type: bool
+        default: true
+        description: Merge generated credentials into Vault.
+      kodus_image_tag:
+        type: str
+        default: "2.1.33"
+        description: Kodus application image tag.

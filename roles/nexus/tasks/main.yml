@@ -40,3 +40,8 @@
           ansible.builtin.import_tasks: repos.yml
           # Avoid bare `repos` , collides with baseline's package-repo phase tag.
           tags: [config, nexus_repos]
+
+        - name: Verify repository resources and signed metadata
+          ansible.builtin.import_tasks: verify.yml
+          when: not ansible_check_mode
+          tags: [config, nexus_repos, verify, nexus_verify]

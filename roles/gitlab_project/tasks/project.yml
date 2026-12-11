@@ -1,0 +1,107 @@
+---
+# gitlab_project/tasks/project.yml: one project, loop_var gitlab_project_path.
+# "Differs" is tested as current != current | combine(desired): only the
+# declared keys count, and anything GitLab returns beyond them is ignored.
+
+- name: Read project {{ gitlab_project_path }}
+  ansible.builtin.uri:
+    url: "{{ _gitlab_project_url }}"
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_project_token }}"
+  register: _gitlab_project_before
+  delegate_to: localhost
+  become: false  # API call from the controller
+  no_log: true  # token in args
+  vars:
+    _gitlab_project_url: "{{ gitlab_project_api_url }}/projects/{{ gitlab_project_path | replace('/', '%2F') }}"
+
+- name: Set differing settings on {{ gitlab_project_path }}
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ _gitlab_project_before.json.id }}"
+    method: PUT
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_project_token }}"
+    body_format: json
+    body: "{{ gitlab_project_settings }}"
+  when: _current != (_current | combine(gitlab_project_settings))
+  changed_when: true
+  delegate_to: localhost
+  become: false  # API call from the controller
+  no_log: true  # token in args
+  vars:
+    _current: "{{ _gitlab_project_before.json }}"
+
+- name: Read hooks on {{ gitlab_project_path }}
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ _gitlab_project_before.json.id }}/hooks?per_page=100"
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_project_token }}"
+  register: _gitlab_project_hooks_before
+  delegate_to: localhost
+  become: false  # API call from the controller
+  no_log: true  # token in args
+
+- name: Create or update hooks on {{ gitlab_project_path }}
+  ansible.builtin.uri:
+    url: >-
+      {{ gitlab_project_api_url }}/projects/{{ _gitlab_project_before.json.id }}/hooks{{
+         '' if not _current else '/' ~ _current[0].id }}
+    method: "{{ 'PUT' if _current else 'POST' }}"
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_project_token }}"
+    body_format: json
+    body: "{{ _compared if _current else item }}"
+    status_code: [200, 201]
+  loop: "{{ gitlab_project_hooks }}"
+  loop_control:
+    label: "{{ item.url }}"
+  when: not _current or _current[0] != (_current[0] | combine(_compared))
+  changed_when: true
+  delegate_to: localhost
+  become: false  # API call from the controller
+  no_log: true  # token in args
+  vars:
+    _current: >-
+      {{ _gitlab_project_hooks_before.json | selectattr('url', 'equalto', item.url) | list }}
+    _compared: "{{ item | dict2items | rejectattr('key', 'equalto', 'token') | items2dict }}"
+
+- name: Re-read project {{ gitlab_project_path }}
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ _gitlab_project_before.json.id }}"
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_project_token }}"
+  register: _gitlab_project_after
+  delegate_to: localhost
+  become: false  # API call from the controller
+  no_log: true  # token in args
+
+- name: Re-read hooks on {{ gitlab_project_path }}
+  ansible.builtin.uri:
+    url: "{{ gitlab_project_api_url }}/projects/{{ _gitlab_project_before.json.id }}/hooks?per_page=100"
+    headers:
+      PRIVATE-TOKEN: "{{ gitlab_project_token }}"
+  register: _gitlab_project_hooks_after
+  delegate_to: localhost
+  become: false  # API call from the controller
+  no_log: true  # token in args
+
+- name: Assert declared settings and hooks are live on {{ gitlab_project_path }}
+  ansible.builtin.assert:
+    that:
+      - _gitlab_project_after.json == (_gitlab_project_after.json | combine(gitlab_project_settings))
+      - _missing | length == 0
+    fail_msg: >-
+      {{ gitlab_project_path }}: settings or hooks did not take. Hooks not
+      matching their declaration: {{ _missing }}
+    quiet: true
+  vars:
+    _missing: >-
+      {%- set out = [] -%}
+      {%- for h in gitlab_project_hooks -%}
+        {%- set want = h | dict2items | rejectattr('key', 'equalto', 'token') | items2dict -%}
+        {%- set have = _gitlab_project_hooks_after.json | selectattr('url', 'equalto', h.url) | list -%}
+        {%- if not have or have[0] != (have[0] | combine(want)) -%}
+          {%- set _ = out.append(h.url) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}

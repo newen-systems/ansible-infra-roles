@@ -635,3 +635,12 @@ argument_specs:
           does not model (cluster_name, lease TTLs, replication, extra listeners).
           Rendered with no escaping — the operator owns its validity. Empty = none.
         default: ""
+      hashicorp_vault_kv_credentials:
+        type: list
+        elements: dict
+        default: []
+        description: Create-only canonical KV credential records with path, username, owner and purpose.
+      hashicorp_vault_kv_credentials_url:
+        type: str
+        default: ""
+        description: Controller-reachable Vault URL for token-file-authenticated credential seeding.
