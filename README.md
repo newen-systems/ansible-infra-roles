@@ -6,13 +6,14 @@ An Ansible project tree of portable infrastructure roles, playbooks and plugins 
 
 - ansible-core 2.19 or newer, Python 3.12 or newer on the control node.
 - The collections in `collections/requirements.yml`: `ansible-galaxy collection install -r collections/requirements.yml -p collections`.
-- `community.vmware` is capped below 6.0.0: 6.0 removed `vmware_cluster` and 7.0 removed the `vmware_vm_inventory` plugin.
+- `community.vmware` is capped below 6.0.0: 6.0 and 7.0 removed a module and an inventory plugin that the hypervisor roles and inventories use.
 
 ## Contents
 
-- `roles/`: 39 roles with plain names (`baseline`, `storage`, `freeipa_server`). Each has its own README with variables and examples.
+- `roles/`: 41 roles with plain names (`baseline`, `storage`, `freeipa_server`). Each has its own README with variables and examples.
   - Identity and trust: `freeipa_server`, `freeipa_server_docker`, `freeipa_client`, `certificate_authority`, `vault_pki`, `ssh_agent_key`.
   - Secrets and registries: `hashicorp_vault`, `hashicorp_vault_container`, `harbor`, `nexus`, `artifactory`, `dependency_track`, `os_sbom`.
+  - Code review and source control: `kodus`, `gitlab_project`.
   - Hosts: `baseline`, `storage`, `firewalld`, `docker`, `docker_swarm`, `swarm_stack`, `mattermost_swarm`, `nfs_server`, `nfs_client`, `node_exporter`, `clamav`, `yum_repos`, `velociraptor`, `semaphore`.
   - Hypervisor: `vsphere_vm`, `vcenter`, `vcenter_svc_accounts`.
   - Logging and network: `audit_logging`, `splunk_config`, `splunk_forwarder`, `stroom_agent`, `network_facts`, `network_views`.
